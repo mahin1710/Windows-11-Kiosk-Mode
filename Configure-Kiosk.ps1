@@ -367,6 +367,14 @@ function Invoke-KioskRevert {
     Write-Log "=== Windows 11 Kiosk Mode Removal Completed ===" "SUCCESS"
 }
 
+function Write-Banner {
+    Write-Host ""
+    Write-Host "  ==========================================================================" -ForegroundColor Yellow
+    Write-Host "                       ***  Created by MMH_MAHIN  ***" -ForegroundColor Magenta
+    Write-Host "  ==========================================================================" -ForegroundColor Yellow
+    Write-Host ""
+}
+
 try {
     Assert-Administrator
     if ($Revert) {
@@ -374,8 +382,10 @@ try {
     } else {
         Invoke-KioskSetup
     }
+    Write-Banner
     exit 0
 } catch {
     Write-Log $_.Exception.Message "ERROR"
+    Write-Banner
     exit 1
 }
