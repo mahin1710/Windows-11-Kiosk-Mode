@@ -15,7 +15,7 @@ A production-ready automation package that configures a Windows 11 PC to boot di
 ## 1. Quick Setup & Testing
 1. *(Optional)* Open `Setup_Windows_Kiosk.bat` in Notepad if you want to customize `KIOSK_URL`, `BROWSER_CHOICE` (`Edge` or `Chrome`), `KIOSK_PASSWORD`, or `INACTIVITY_TIMEOUT_MINUTES`. By default it is pre-configured for:
    - **User:** `"Kiosk User"` (passwordless, password never expires)
-   - **URL:** `https://orderlycloud.com`
+   - **URL:** `https://orderlycloud.com/signin?redirect=%2Fkiosk`
    - **Browser:** `Edge` (`DigitalSignage` full-screen mode)
    - **Inactivity Timeout:** `0` (`Never`)
 2. Double-click **`Setup_Windows_Kiosk.bat`** and approve the **UAC Administrator** prompt.

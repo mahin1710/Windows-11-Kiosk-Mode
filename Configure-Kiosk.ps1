@@ -12,7 +12,7 @@
 param(
     [string]$KioskUser = "Kiosk User",
     [string]$KioskPassword = "",
-    [string]$KioskUrl = "https://orderlycloud.com/signin",
+    [string]$KioskUrl = "https://orderlycloud.com/signin?redirect=%2Fkiosk",
     [ValidateSet("Edge", "Chrome")]
     [string]$BrowserChoice = "Edge",
     [ValidateSet("DigitalSignage", "PublicBrowsing")]
