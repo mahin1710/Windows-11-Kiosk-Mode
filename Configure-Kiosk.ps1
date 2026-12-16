@@ -60,7 +60,7 @@ function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "Administrator privileges are required. Please run via Setup_Windows_Kiosk.bat or Remove_Windows_Kiosk.bat."
+        throw "Administrator privileges are required. Please run via enable_windows_kiosk.bat or disable_windows_kiosk.bat."
     }
 }
 

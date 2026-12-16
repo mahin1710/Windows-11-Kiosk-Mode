@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 :: ============================================================================
-:: CONFIGURATION - MUST MATCH Setup_Windows_Kiosk.bat
+:: CONFIGURATION - MUST MATCH enable_windows_kiosk.bat
 :: ============================================================================
 set "KIOSK_USER=Kiosk User"
 set "LOG_PATH=C:\KioskSetup\setup.log"
