@@ -6,7 +6,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 set "KIOSK_USER=Kiosk User"
 set "KIOSK_PASSWORD="
-set "KIOSK_URL=https://orderlycloud.com"
+set "KIOSK_URL=https://orderlycloud.com/signin"
 set "BROWSER_CHOICE=Edge"
 set "KIOSK_MODE_TYPE=DigitalSignage"
 set "INACTIVITY_TIMEOUT_MINUTES=0"

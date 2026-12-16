@@ -12,7 +12,7 @@
 param(
     [string]$KioskUser = "Kiosk User",
     [string]$KioskPassword = "",
-    [string]$KioskUrl = "https://orderlycloud.com",
+    [string]$KioskUrl = "https://orderlycloud.com/signin",
     [ValidateSet("Edge", "Chrome")]
     [string]$BrowserChoice = "Edge",
     [ValidateSet("DigitalSignage", "PublicBrowsing")]
@@ -223,7 +223,7 @@ function Invoke-KioskSetup {
     }
     Write-Log "Verified '$KioskUser' is in standard 'Users' group." "SUCCESS"
 
-    # 2. Configure Auto-Logon in Winlogon
+    # 2. Configure Auto-Logon & Wait-for-Network in Winlogon
     Write-Log "Configuring AutoAdminLogon for '$KioskUser'..." "INFO"
     $winlogonHKLM = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
     Set-RegistryValue -Path $winlogonHKLM -Name "AutoAdminLogon" -Value "1" -Type String
@@ -231,9 +231,22 @@ function Invoke-KioskSetup {
     Set-RegistryValue -Path $winlogonHKLM -Name "DefaultPassword" -Value $KioskPassword -Type String
     Set-RegistryValue -Path $winlogonHKLM -Name "DefaultDomainName" -Value $env:COMPUTERNAME -Type String
     Remove-ItemProperty -Path $winlogonHKLM -Name "AutoLogonCount" -ErrorAction SilentlyContinue
-    Write-Log "Auto-login configured for '$KioskUser'." "SUCCESS"
 
-    # 3. Configure Browser Kiosk / Assigned Access
+    $winlogonPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon"
+    Set-RegistryValue -Path $winlogonPolicy -Name "SyncForegroundPolicy" -Value 1 -Type DWord
+    Write-Log "Auto-login and Wait-for-Network configured for '$KioskUser'." "SUCCESS"
+
+    # 3. Configure Browser Kiosk (Per-User Winlogon Shell for Chromium Edge / Chrome)
+    # Clear any legacy AssignedAccess binding (legacy Microsoft.MicrosoftEdge UWP AUMID fails on Windows 11)
+    Import-Module AssignedAccess -ErrorAction SilentlyContinue
+    if (Get-Command Clear-AssignedAccess -ErrorAction SilentlyContinue) {
+        Clear-AssignedAccess -ErrorAction SilentlyContinue
+    }
+
+    # Enable per-user Shell resolution (Admin falls back to explorer.exe; Kiosk User launches kiosk browser)
+    $iniShellPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\IniFileMapping\system.ini\boot"
+    Set-RegistryValue -Path $iniShellPath -Name "Shell" -Value "USR:Software\Microsoft\Windows NT\CurrentVersion\Winlogon" -Type String
+
     if ($BrowserChoice -eq "Edge") {
         $edgePol = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
         Set-RegistryValue -Path $edgePol -Name "KioskModeEnabled" -Value 1 -Type DWord
@@ -242,39 +255,23 @@ function Invoke-KioskSetup {
         Set-RegistryValue -Path $edgePol -Name "DeveloperToolsAvailability" -Value 2 -Type DWord
         Set-RegistryValue -Path $edgePol -Name "BrowserSignin" -Value 0 -Type DWord
         Set-RegistryValue -Path $edgePol -Name "HideFirstRunExperience" -Value 1 -Type DWord
+        Set-RegistryValue -Path $edgePol -Name "RestoreOnStartup" -Value 4 -Type DWord
+        Set-RegistryValue -Path "$edgePol\RestoreOnStartupURLs" -Name "1" -Value $KioskUrl -Type String
         Write-Log "Applied Microsoft Edge Kiosk policies for '$KioskUrl'." "SUCCESS"
 
-        $assignedAccessOk = $false
-        try {
-            Import-Module AssignedAccess -ErrorAction Stop
-            Clear-AssignedAccess -ErrorAction SilentlyContinue
-            Set-AssignedAccess -UserName $KioskUser -AppUserModelId "Microsoft.MicrosoftEdge_8wekyb3d8bbwe!MicrosoftEdge"
-            Set-KioskUserShell -UserName $KioskUser -ShellCommand ""
-            $assignedAccessOk = $true
-            Write-Log "Configured Windows Assigned Access for '$KioskUser' with Microsoft Edge ($KioskModeType)." "SUCCESS"
-        } catch {
-            Write-Log "Assigned Access could not be applied ($($_.Exception.Message)). Falling back to Edge Kiosk Shell replacement." "WARNING"
+        $edgeExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $edgeExe) {
+            throw "Microsoft Edge executable (msedge.exe) not found."
         }
-
-        if (-not $assignedAccessOk) {
-            $edgeExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-            if (-not $edgeExe) {
-                throw "Microsoft Edge executable (msedge.exe) not found for fallback kiosk shell."
-            }
-            $edgeTypeFlag = if ($KioskModeType -eq "DigitalSignage") { "fullscreen" } else { "public-browsing" }
-            $timeoutFlag = if ($InactivityTimeoutMinutes -gt 0) { " --kiosk-idle-timeout-minutes=$InactivityTimeoutMinutes" } else { "" }
-            $shellCmd = "`"$edgeExe`" --kiosk `"$KioskUrl`" --edge-kiosk-type=$edgeTypeFlag --no-first-run$timeoutFlag"
-            Set-KioskUserShell -UserName $KioskUser -ShellCommand $shellCmd
-        }
+        $edgeTypeFlag = if ($KioskModeType -eq "DigitalSignage") { "fullscreen" } else { "public-browsing" }
+        $timeoutFlag = if ($InactivityTimeoutMinutes -gt 0) { " --kiosk-idle-timeout-minutes=$InactivityTimeoutMinutes" } else { "" }
+        $shellCmd = "`"$edgeExe`" --kiosk `"$KioskUrl`" --edge-kiosk-type=$edgeTypeFlag --no-first-run --disable-pinch$timeoutFlag"
+        Set-KioskUserShell -UserName $KioskUser -ShellCommand $shellCmd
+        Write-Log "Configured Microsoft Edge full-screen kiosk shell for '$KioskUser' ($KioskUrl)." "SUCCESS"
     } elseif ($BrowserChoice -eq "Chrome") {
         $chromeExe = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
         if (-not $chromeExe) {
             throw "Google Chrome is not installed at standard Program Files paths. Install Chrome or set BROWSER_CHOICE=Edge."
-        }
-
-        Import-Module AssignedAccess -ErrorAction SilentlyContinue
-        if (Get-Command Clear-AssignedAccess -ErrorAction SilentlyContinue) {
-            Clear-AssignedAccess -ErrorAction SilentlyContinue
         }
 
         $chromePol = "HKLM:\SOFTWARE\Policies\Google\Chrome"
@@ -300,14 +297,20 @@ function Invoke-KioskRevert {
         Write-Log "Cleared Windows Assigned Access." "SUCCESS"
     }
 
-    # 2. Remove AutoAdminLogon
+    # 2. Remove AutoAdminLogon, SyncForegroundPolicy & restore IniFileMapping Shell
     $winlogonHKLM = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
     Remove-ItemProperty -Path $winlogonHKLM -Name "AutoAdminLogon" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $winlogonHKLM -Name "DefaultPassword" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $winlogonHKLM -Name "AutoLogonCount" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $winlogonHKLM -Name "DefaultDomainName" -ErrorAction SilentlyContinue
     Set-ItemProperty -Path $winlogonHKLM -Name "DefaultUserName" -Value "" -ErrorAction SilentlyContinue
-    Write-Log "Restored normal Windows login screen (removed AutoAdminLogon)." "SUCCESS"
+
+    $winlogonPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon"
+    Remove-ItemProperty -Path $winlogonPolicy -Name "SyncForegroundPolicy" -ErrorAction SilentlyContinue
+
+    $iniShellPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\IniFileMapping\system.ini\boot"
+    Set-RegistryValue -Path $iniShellPath -Name "Shell" -Value "SYS:Microsoft\Windows NT\CurrentVersion\Winlogon" -Type String
+    Write-Log "Restored normal Windows login screen and Shell mapping." "SUCCESS"
 
     # 3. Remove Browser Kiosk Policies
     foreach ($polPath in @("HKLM:\SOFTWARE\Policies\Microsoft\Edge", "HKLM:\SOFTWARE\Policies\Google\Chrome")) {
