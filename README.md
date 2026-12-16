@@ -5,9 +5,11 @@ A production-ready automation package that configures a Windows 11 PC to boot di
 ---
 
 ## Included Files
-- **`Setup_Windows_Kiosk.bat`** — One-click double-clickable installer (self-elevates via UAC).
-- **`Configure-Kiosk.ps1`** — Modular PowerShell script handling `"Kiosk User"` creation, Windows edition checks, Assigned Access / browser kiosk provisioning, and logging.
-- **`Remove_Windows_Kiosk.bat`** — One-click kiosk mode removal and reset utility.
+- **`enable_windows_kiosk.exe`** — Standalone one-click `.exe` installer (no external dependencies needed).
+- **`disable_windows_kiosk.exe`** — Standalone one-click `.exe` removal/reset utility.
+- **`Setup_Windows_Kiosk.bat`** — One-click double-clickable `.bat` installer (self-elevates via UAC).
+- **`Configure-Kiosk.ps1`** — Modular PowerShell script handling `"Kiosk User"` creation, Windows edition checks, browser kiosk provisioning, and logging.
+- **`Remove_Windows_Kiosk.bat`** — One-click `.bat` kiosk mode removal and reset utility.
 - **`README.md`** — Setup, testing, and exit instructions.
 
 ---
