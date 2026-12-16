@@ -249,28 +249,28 @@ function Invoke-KioskSetup {
 
     if ($BrowserChoice -eq "Edge") {
         $edgePol = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
-        Set-RegistryValue -Path $edgePol -Name "KioskModeEnabled" -Value 1 -Type DWord
-        Set-RegistryValue -Path $edgePol -Name "KioskModeURL" -Value $KioskUrl -Type String
+        Remove-ItemProperty -Path $edgePol -Name "KioskModeEnabled" -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $edgePol -Name "KioskModeURL" -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $edgePol -Name "RestoreOnStartup" -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath "$edgePol\RestoreOnStartupURLs") {
+            Remove-Item -LiteralPath "$edgePol\RestoreOnStartupURLs" -Recurse -Force -ErrorAction SilentlyContinue
+        }
         Set-RegistryValue -Path $edgePol -Name "InPrivateModeAvailability" -Value 1 -Type DWord
         Set-RegistryValue -Path $edgePol -Name "DeveloperToolsAvailability" -Value 2 -Type DWord
         Set-RegistryValue -Path $edgePol -Name "BrowserSignin" -Value 0 -Type DWord
         Set-RegistryValue -Path $edgePol -Name "HideFirstRunExperience" -Value 1 -Type DWord
-        Set-RegistryValue -Path $edgePol -Name "RestoreOnStartup" -Value 4 -Type DWord
-        Set-RegistryValue -Path "$edgePol\RestoreOnStartupURLs" -Name "1" -Value $KioskUrl -Type String
-        Write-Log "Applied Microsoft Edge Kiosk policies for '$KioskUrl'." "SUCCESS"
+        Write-Log "Applied Microsoft Edge Kiosk policies." "SUCCESS"
 
-        $edgeExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        if (-not $edgeExe) {
+        $browserExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $browserExe) {
             throw "Microsoft Edge executable (msedge.exe) not found."
         }
         $edgeTypeFlag = if ($KioskModeType -eq "DigitalSignage") { "fullscreen" } else { "public-browsing" }
         $timeoutFlag = if ($InactivityTimeoutMinutes -gt 0) { " --kiosk-idle-timeout-minutes=$InactivityTimeoutMinutes" } else { "" }
-        $shellCmd = "`"$edgeExe`" --kiosk `"$KioskUrl`" --edge-kiosk-type=$edgeTypeFlag --no-first-run --disable-pinch$timeoutFlag"
-        Set-KioskUserShell -UserName $KioskUser -ShellCommand $shellCmd
-        Write-Log "Configured Microsoft Edge full-screen kiosk shell for '$KioskUser' ($KioskUrl)." "SUCCESS"
+        $browserArgs = "--kiosk `"$KioskUrl`" --edge-kiosk-type=$edgeTypeFlag --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-gpu-compositing --disable-pinch$timeoutFlag"
     } elseif ($BrowserChoice -eq "Chrome") {
-        $chromeExe = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        if (-not $chromeExe) {
+        $browserExe = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $browserExe) {
             throw "Google Chrome is not installed at standard Program Files paths. Install Chrome or set BROWSER_CHOICE=Edge."
         }
 
@@ -279,10 +279,41 @@ function Invoke-KioskSetup {
         Set-RegistryValue -Path $chromePol -Name "IncognitoModeAvailability" -Value 1 -Type DWord
         Set-RegistryValue -Path $chromePol -Name "BrowserSignin" -Value 0 -Type DWord
 
-        $shellCmd = "`"$chromeExe`" --kiosk `"$KioskUrl`" --no-first-run --disable-pinch --overscroll-history-navigation=0"
-        Set-KioskUserShell -UserName $KioskUser -ShellCommand $shellCmd
-        Write-Log "Configured Google Chrome full-screen kiosk shell for '$KioskUser'." "SUCCESS"
+        $browserArgs = "--kiosk `"$KioskUrl`" --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-gpu-compositing --disable-pinch --overscroll-history-navigation=0"
     }
+
+    # Create network-wait + watchdog launcher script in C:\KioskSetup so the browser never opens to a blank/offline white screen
+    $launcherPath = "C:\KioskSetup\Launch-KioskBrowser.ps1"
+    $targetHost = ([Uri]$KioskUrl).Host
+    $targetPort = ([Uri]$KioskUrl).Port
+    if ($targetPort -le 0) { $targetPort = 443 }
+
+    $launcherContent = @"
+`$ErrorActionPreference = 'SilentlyContinue'
+# Wait up to 30 seconds for Wi-Fi / LAN & DNS before launching browser
+for (`$i = 0; `$i -lt 30; `$i++) {
+    try {
+        `$tcp = New-Object System.Net.Sockets.TcpClient
+        `$ar = `$tcp.BeginConnect('$targetHost', $targetPort, `$null, `$null)
+        if (`$ar.AsyncWaitHandle.WaitOne(1000, `$false) -and `$tcp.Connected) {
+            `$tcp.Close()
+            break
+        }
+        `$tcp.Close()
+    } catch {}
+    Start-Sleep -Seconds 1
+}
+
+while (`$true) {
+    `$p = Start-Process -FilePath '$browserExe' -ArgumentList '$($browserArgs -replace "'", "''")' -PassThru
+    if (`$p) { `$p.WaitForExit() }
+    Start-Sleep -Seconds 2
+}
+"@
+    Set-Content -LiteralPath $launcherPath -Value $launcherContent -Encoding UTF8
+    $shellCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcherPath`""
+    Set-KioskUserShell -UserName $KioskUser -ShellCommand $shellCmd
+    Write-Log "Configured $BrowserChoice full-screen kiosk launcher for '$KioskUser' ($KioskUrl)." "SUCCESS"
 
     Write-Log "=== Windows 11 Kiosk Setup Completed Successfully ===" "SUCCESS"
 }
@@ -320,7 +351,11 @@ function Invoke-KioskRevert {
         }
     }
 
-    # 4. Clear custom shell on Kiosk User if account exists
+    # 4. Clear custom shell on Kiosk User and remove launcher script
+    if (Test-Path -LiteralPath "C:\KioskSetup\Launch-KioskBrowser.ps1") {
+        Remove-Item -LiteralPath "C:\KioskSetup\Launch-KioskBrowser.ps1" -Force -ErrorAction SilentlyContinue
+        Write-Log "Removed C:\KioskSetup\Launch-KioskBrowser.ps1." "INFO"
+    }
     if (Get-LocalUser -Name $KioskUser -ErrorAction SilentlyContinue) {
         try {
             Set-KioskUserShell -UserName $KioskUser -ShellCommand ""
